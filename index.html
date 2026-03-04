@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Santa Zandunga — Cebolla Encurtida</title>
+  <style>
+    html, body { margin:0; height:100%; background:#0b0b0c; font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial; }
+    #wrap { display:flex; flex-direction:column; height:100%; }
+    #topbar {
+      color:#fff; padding:10px 12px; display:flex; align-items:center; gap:12px;
+      background: linear-gradient(90deg, rgba(255,255,255,.08), rgba(255,255,255,.02));
+      border-bottom: 1px solid rgba(255,255,255,.08);
+    }
+    #topbar b { font-size:14px; letter-spacing:.2px; }
+    #meta { margin-left:auto; display:flex; gap:10px; font-size:13px; opacity:.95; flex-wrap:wrap; justify-content:flex-end; }
+    #meta span { background: rgba(255,255,255,.08); padding:6px 10px; border-radius:999px; }
+    canvas { width:100%; height:100%; display:block; touch-action:none; }
+
+    #hint{
+      position:absolute; left:50%; transform:translateX(-50%);
+      bottom:12px; color:#fff; font-size:12px; opacity:.85;
+      background: rgba(255,255,255,.08); padding:8px 12px; border-radius:999px;
+      border: 1px solid rgba(255,255,255,.08);
+      max-width: 92vw; text-align:center;
+    }
+
+    .overlay{
+      position:absolute; inset:0; display:none; align-items:center; justify-content:center;
+      background: rgba(0,0,0,.70); color:#fff; text-align:center; padding:24px;
+    }
+    .card{
+      max-width:520px; width:min(92vw, 520px);
+      background: rgba(255,255,255,.06); border:1px solid rgba(255,255,255,.12);
+      border-radius:18px; padding:18px 16px;
+      box-shadow: 0 14px 40px rgba(0,0,0,.45);
+    }
+    .card h2 { margin:0 0 8px; font-size:18px; }
+    .card p { margin:6px 0; opacity:.92; }
+    .row { display:flex; gap:10px; margin-top:12px; flex-wrap:wrap; }
+    .btn{
+      margin-top:10px; width:100%; padding:12px 14px; border-radius:12px;
+      border:1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.12);
+      color:#fff; font-weight:800; font-size:14px; text-decoration:none; display:inline-block;
+      cursor:pointer;
+    }
+    .btn.inline { width: calc(33.333% - 7px); min-width: 120px; }
+    .btn.secondary { background: rgba(255,255,255,.08); font-weight:700; }
+    .small { font-size:12px; opacity:.85; }
+  </style>
+</head>
+
+<body>
+  <div id="wrap">
+    <div id="topbar">
+      <b>Santa Zandunga — Cebolla Encurtida</b>
+      <div id="meta">
+        <span id="flavorTag">Sabor: —</span>
+        <span id="score">Puntos: 0</span>
+        <span id="time">Tiempo: 30.0</span>
+        <span id="lives">Vidas: 3</span>
+      </div>
+    </div>
+
+    <div style="position:relative; flex:1;">
+      <canvas id="c"></canvas>
+      <div id="hint">Desliza para mover el frasco • Atrapa cebolla/orégano/pimienta/chile elegido • Evita errores</div>
+
+      <!-- Inicio: elegir sabor -->
+      <div id="startOverlay" class="overlay" style="display:flex;">
+        <div class="card">
+          <h2>Elige tu sabor 🌶️</h2>
+          <p class="small">Cebolla encurtida (250 g) • 1x$90 | 2x$170 | 3x$240</p>
+          <div class="row">
+            <button class="btn inline" data-flavor="Chile árbol">Árbol</button>
+            <button class="btn inline" data-flavor="Chile morita">Morita</button>
+            <button class="btn inline" data-flavor="Chile habanero">Habanero</button>
+          </div>
+          <p class="small" style="margin-top:10px;">Al final te manda directo a WhatsApp para pedir.</p>
+        </div>
+      </div>
+
+      <!-- Fin: resultado -->
+      <div id="endOverlay" class="overlay">
+        <div class="card">
+          <h2 id="endTitle">¡Listo!</h2>
+          <p id="endText"></p>
+          <p id="endPromo" class="small"></p>
+          <a id="orderBtn" class="btn" href="#" target="_blank" rel="noopener">Pedir por WhatsApp</a>
+          <button id="restart" class="btn secondary">Cambiar sabor / Jugar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  // ⚠️ CAMBIA TU WHATSAPP AQUÍ (sin espacios):
+  // Ej Querétaro: 5214421234567
+  const WHATSAPP_NUMBER = "521XXXXXXXXXX";
+  const PROMO_TEXT = "250 g: 1x$90 | 2x$170 | 3x$240";
+
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+
+  const scoreEl = document.getElementById('score');
+  const timeEl  = document.getElementById('time');
+  const livesEl = document.getElementById('lives');
+  const flavorTag = document.getElementById('flavorTag');
+
+  const startOverlay = document.getElementById('startOverlay');
+  const endOverlay = document.getElementById('endOverlay');
+  const endTitle = document.getElementById('endTitle');
+  const endText  = document.getElementById('endText');
+  const endPromo = document.getElementById('endPromo');
+  const restartBtn = document.getElementById('restart');
+  const orderBtn = document.getElementById('orderBtn');
+
+  const DPR = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+  function resize() {
+    const rect = canvas.getBoundingClientRect();
+    canvas.width  = Math.floor(rect.width * DPR);
+    canvas.height = Math.floor(rect.height * DPR);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  const W = () => canvas.width;
+  const H = () => canvas.height;
+
+  const COLORS = {
+    "Chile árbol": "#ffb36b",
+    "Chile morita": "#b47cff",
+    "Chile habanero": "#ff7a7a"
+  };
+
+  // Ingredientes base (siempre)
+  const BASE_GOOD = [
+    { name:"Cebolla",  points: 14, color:"#d6b4ff" },
+    { name:"Orégano",  points: 8,  color:"#c9ffcf" },
+    { name:"Pimienta", points: 7,  color:"#d9f7ff" },
+  ];
+
+  const CHILES = [
+    { name:"Chile árbol",    points: 12, color: COLORS["Chile árbol"] },
+    { name:"Chile morita",   points: 14, color: COLORS["Chile morita"] },
+    { name:"Chile habanero", points: 16, color: COLORS["Chile habanero"] },
+  ];
+
+  // Errores (quitan puntos/vidas)
+  const BAD = [
+    { name:"Exceso vinagre", points: -14, color:"#7bd9ff" },
+    { name:"Sin tapa",       points: -18, color:"#bfbfbf" },
+    { name:"Muy salado",     points: -16, color:"#e6e6e6" },
+  ];
+
+  const jar = { x: 0.5, y: 0.86, w: 0.20, h: 0.085 };
+
+  let items = [];
+  let score = 0;
+  let lives = 3;
+  let t = 30.0;
+  let last = performance.now();
+  let running = false;
+  let selectedFlavor = null;
+
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+
+  function rectForJar() {
+    const w = jar.w * W();
+    const h = jar.h * H();
+    return { x: jar.x * W() - w/2, y: jar.y * H() - h/2, w, h };
+  }
+
+  function resetForNewFlavor() {
+    items = [];
+    score = 0;
+    lives = 3;
+    t = 30.0;
+    jar.x = 0.5;
+
+    endOverlay.style.display = "none";
+    startOverlay.style.display = "flex";
+
+    running = false;
+    selectedFlavor = null;
+    flavorTag.textContent = "Sabor: —";
+  }
+
+  function startGame(flavorName) {
+    selectedFlavor = flavorName;
+    flavorTag.textContent = "Sabor: " + flavorName.replace("Chile ","");
+
+    items = [];
+    score = 0;
+    lives = 3;
+    t = 30.0;
+    jar.x = 0.5;
+    last = performance.now();
+
+    startOverlay.style.display = "none";
+    endOverlay.style.display = "none";
+    running = true;
+  }
+
+  function makeItem(kind, type) {
+    return {
+      kind,
+      name: type.name,
+      points: type.points,
+      color: type.color,
+      x: Math.random() * 0.92 + 0.04,
+      y: -0.05,
+      r: Math.random() * 0.018 + 0.018,
+      vy: (Math.random() * 0.10 + 0.22),
+      wobble: Math.random() * Math.PI * 2
+    };
+  }
+
+  function spawn() {
+    const isBad = Math.random() < 0.24;
+    if (isBad) {
+      const type = BAD[Math.floor(Math.random() * BAD.length)];
+      items.push(makeItem("bad", type));
+      return;
+    }
+
+    // Probabilidades buenos:
+    // cebolla 45%, oregano 15%, pimienta 10%, chile elegido 25%, otros chiles 5% total
+    const chosen = CHILES.find(c => c.name === selectedFlavor);
+    const others = CHILES.filter(c => c.name !== selectedFlavor);
+
+    const r = Math.random();
+    let type;
+    if (r < 0.45) type = BASE_GOOD[0];
+    else if (r < 0.60) type = BASE_GOOD[1];
+    else if (r < 0.70) type = BASE_GOOD[2];
+    else if (r < 0.95) type = chosen;
+    else type = others[Math.floor(Math.random() * others.length)];
+
+    items.push(makeItem("good", type));
+  }
+
+  // Controles: arrastrar
+  let dragging = false;
+  function setJarFromClientX(clientX) {
+    const rect = canvas.getBoundingClientRect();
+    const nx = (clientX - rect.left) / rect.width;
+    jar.x = clamp(nx, 0.10, 0.90);
+  }
+
+  canvas.addEventListener('pointerdown', (e) => {
+    dragging = true;
+    canvas.setPointerCapture(e.pointerId);
+    setJarFromClientX(e.clientX);
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    setJarFromClientX(e.clientX);
+  });
+  canvas.addEventListener('pointerup', () => dragging = false);
+  canvas.addEventListener('pointercancel', () => dragging = false);
+
+  // Botones de sabor
+  startOverlay.querySelectorAll('button[data-flavor]').forEach(btn => {
+    btn.addEventListener('click', () => startGame(btn.dataset.flavor));
+  });
+
+  let spawnAcc = 0;
+  function loop(now) {
+    const dt = Math.min(0.033, (now - last) / 1000);
+    last = now;
+
+    if (running) {
+      t -= dt;
+      if (t <= 0) { t = 0; endGame(); }
+
+      spawnAcc += dt;
+      const every = clamp(0.55 - (30 - t) * 0.010, 0.25, 0.55);
+      while (spawnAcc >= every) { spawnAcc -= every; spawn(); }
+
+      for (const it of items) {
+        it.y += it.vy * dt;
+        it.wobble += dt * 6;
+        it.x += Math.sin(it.wobble) * 0.002;
+      }
+
+      const jr = rectForJar();
+      items = items.filter(it => {
+        const cx = it.x * W();
+        const cy = it.y * H();
+        const r  = it.r * Math.min(W(), H());
+        const hit =
+          cx + r > jr.x && cx - r < jr.x + jr.w &&
+          cy + r > jr.y && cy - r < jr.y + jr.h;
+
+        if (hit) {
+          score += it.points;
+          if (it.kind === "bad") lives -= 1;
+          return false;
+        }
+        if (it.y > 1.10) return false;
+        return true;
+      });
+
+      if (lives <= 0) endGame();
+    }
+
+    draw();
+    updateHUD();
+    requestAnimationFrame(loop);
+  }
+
+  function updateHUD() {
+    scoreEl.textContent = "Puntos: " + score;
+    timeEl.textContent = "Tiempo: " + t.toFixed(1);
+    livesEl.textContent = "Vidas: " + lives;
+  }
+
+  function levelName(s) {
+    if (s < 120) return "Suavecito 🧅";
+    if (s < 240) return "Picosito 🔥";
+    if (s < 360) return "Bien Zandunga 😈";
+    return "Leyenda del Encurtido 👑🔥";
+  }
+
+  function endGame() {
+    running = false;
+    endOverlay.style.display = "flex";
+
+    const lvl = levelName(score);
+    const flavorShort = selectedFlavor ? selectedFlavor.replace("Chile ","") : "—";
+
+    endTitle.textContent = "¡Tu cebolla quedó: " + lvl;
+    endText.textContent = `Sabor: ${flavorShort} • Puntos: ${score}`;
+    endPromo.textContent = PROMO_TEXT;
+
+    const msg =
+`Hola! Quiero pedir CEBOLLA ENCURTIDA Santa Zandunga 😄
+Sabor: ${flavorShort}
+Promo 250 g: ${PROMO_TEXT}
+Quiero: (1 / 2 / 3) frascos.`;
+
+    orderBtn.href = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(msg)}`;
+  }
+
+  restartBtn.addEventListener('click', resetForNewFlavor);
+
+  function roundRect(ctx, x, y, w, h, r) {
+    const rr = Math.min(r, w/2, h/2);
+    ctx.beginPath();
+    ctx.moveTo(x+rr, y);
+    ctx.arcTo(x+w, y, x+w, y+h, rr);
+    ctx.arcTo(x+w, y+h, x, y+h, rr);
+    ctx.arcTo(x, y+h, x, y, rr);
+    ctx.arcTo(x, y, x+w, y, rr);
+    ctx.closePath();
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, W(), H());
+    ctx.fillStyle = "#0b0b0c";
+    ctx.fillRect(0, 0, W(), H());
+
+    // Frasco
+    const jr = rectForJar();
+    ctx.globalAlpha = 0.25;
+    ctx.fillStyle = "#000";
+    ctx.beginPath();
+    ctx.ellipse(jr.x + jr.w/2, jr.y + jr.h + 10*DPR, jr.w*0.48, 10*DPR, 0, 0, Math.PI*2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    ctx.fillStyle = "rgba(255,255,255,0.12)";
+    roundRect(ctx, jr.x, jr.y, jr.w, jr.h, 14*DPR);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255,255,255,0.25)";
+    ctx.lineWidth = 2*DPR;
+    ctx.stroke();
+
+    ctx.fillStyle = "rgba(255,255,255,0.15)";
+    roundRect(ctx, jr.x + jr.w*0.12, jr.y + jr.h*0.22, jr.w*0.76, jr.h*0.56, 10*DPR);
+    ctx.fill();
+
+    ctx.fillStyle = "rgba(255,255,255,0.92)";
+    ctx.font = `${Math.floor(12*DPR)}px system-ui`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("CEBOLLA ENCURTIDA", jr.x + jr.w/2, jr.y + jr.h/2);
+
+    // Items
+    for (const it of items) {
+      const cx = it.x * W();
+      const cy = it.y * H();
+      const r  = it.r * Math.min(W(), H());
+
+      ctx.beginPath();
+      ctx.fillStyle = it.color;
+      ctx.globalAlpha = 0.95;
+      ctx.arc(cx, cy, r, 0, Math.PI*2);
+      ctx.fill();
+
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = "rgba(255,255,255,0.85)";
+      ctx.font = `${Math.floor(10*DPR)}px system-ui`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.fillText(it.name, cx, cy + r + 2*DPR);
+    }
+
+    // Footer promo
+    ctx.globalAlpha = 0.80;
+    ctx.fillStyle = "rgba(255,255,255,0.9)";
+    ctx.font = `${Math.floor(12*DPR)}px system-ui`;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "bottom";
+    const flavorShort = selectedFlavor ? selectedFlavor.replace("Chile ","") : "—";
+    ctx.fillText(`Santa Zandunga • ${PROMO_TEXT} • Sabor: ${flavorShort}`, 12*DPR, H() - 10*DPR);
+    ctx.globalAlpha = 1;
+  }
+
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
